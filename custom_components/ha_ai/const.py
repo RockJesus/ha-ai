@@ -413,11 +413,16 @@ def provider_error_hint(status: int, body: str) -> str:
         return "API Key 无效或没有该模型的权限，请重新认证或更换 Key。"
     if status == 429:
         return "请求过于频繁或触发限流，请稍后再试。"
+    if status == 413 or "payload_too_large" in lowered:
+        return (
+            "提示词超出服务商上限（HTTP 413）：请减少公开给对话代理的实体数量，"
+            "或改用上下文更大的服务商/Key。"
+        )
     if status == 404:
         return "该服务商没有这个模型或接口不存在，请在下拉里重新选择模型。"
     if status >= 500:
         return f"服务商暂时不可用（HTTP {status}），请稍后重试。"
-    snippet = (body or "").strip().replace("\n", " ")[:120]
+    snippet = (body or "").strip().replace("\n", " ")[:300]
     if not snippet:
         return f"服务商返回错误（HTTP {status}）。"
     return f"服务商返回错误（HTTP {status}）：{snippet}"

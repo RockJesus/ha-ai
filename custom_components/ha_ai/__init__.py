@@ -15,7 +15,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up HA AI from a config entry."""
     # Register the device first so every platform entity is attached to it.
     dr.async_get(hass).async_get_or_create(
-        config_entry_id=entry.entry_id, **device_info(entry)
+        config_entry_id=entry.entry_id, **device_info(entry).as_dict()
     )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

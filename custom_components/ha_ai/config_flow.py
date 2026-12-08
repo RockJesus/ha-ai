@@ -62,6 +62,11 @@ _LOGGER = logging.getLogger(__name__)
 # Sentinel used inside dropdowns; empty strings are not valid select options.
 USE_DEFAULT = "__ha_ai_default__"
 
+# Sentinel that jumps to the free-text form for model ids the provider does not
+# advertise in its catalogue (for example Zhipu free models).
+MANUAL_MODEL = "__ha_ai_manual__"
+MANUAL_LABEL = "✍ 手动输入模型 ID"
+
 
 # ---------------------------------------------------------------------------
 # Selectors
@@ -109,6 +114,7 @@ def _model_selector(
         selector.SelectOptionDict(value=option.id, label=option.name)
         for option in options
     )
+    entries.append(selector.SelectOptionDict(value=MANUAL_MODEL, label=MANUAL_LABEL))
     return selector.SelectSelector(
         selector.SelectSelectorConfig(
             options=entries,
@@ -326,7 +332,7 @@ def _clean_models(user_input: dict[str, Any]) -> dict[str, Any]:
     data = dict(user_input)
     for key in _MODEL_KEYS:
         value = (data.get(key) or "").strip()
-        data[key] = "" if value == USE_DEFAULT else value
+        data[key] = "" if value in (USE_DEFAULT, MANUAL_MODEL) else value
     data[CONF_SIZE] = (data.get(CONF_SIZE) or DEFAULT_SIZE).strip()
     if CONF_MAX_TOKENS in data:
         try:
@@ -357,6 +363,7 @@ class HAAIConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         """Initialize the flow."""
         self._credentials: dict[str, Any] = {}
+        self._manual_prefill: dict[str, Any] = {}
         self._catalog: ModelCatalog | None = None
         self._fetch_error: str | None = None
         self._reauth_entry: ConfigEntry | None = None
@@ -523,6 +530,13 @@ class HAAIConfigFlow(ConfigFlow, domain=DOMAIN):
         provider = self._credentials[CONF_PROVIDER]
 
         if user_input is not None:
+            if MANUAL_MODEL in user_input.values():
+                self._manual_prefill = {
+                    key: value
+                    for key, value in user_input.items()
+                    if value != MANUAL_MODEL
+                }
+                return await self.async_step_manual()
             return self._async_finish(user_input)
 
         try:
@@ -552,7 +566,10 @@ class HAAIConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="manual",
-            data_schema=_manual_schema(self._credentials, include_options=False),
+            data_schema=_manual_schema(
+                {**self._credentials, **self._manual_prefill},
+                include_options=False,
+            ),
             errors={"base": self._fetch_error}
             if self._fetch_error in ("cannot_connect", "unknown")
             else {},
@@ -623,6 +640,7 @@ class HAAIOptionsFlow(OptionsFlow):
     def __init__(self) -> None:
         """Initialize the options flow."""
         self._settings: dict[str, Any] = {}
+        self._manual_prefill: dict[str, Any] = {}
         self._catalog: ModelCatalog | None = None
         self._fetch_error: str | None = None
 
@@ -688,6 +706,13 @@ class HAAIOptionsFlow(OptionsFlow):
         provider = self._settings[CONF_PROVIDER]
 
         if user_input is not None:
+            if MANUAL_MODEL in user_input.values():
+                self._manual_prefill = {
+                    key: value
+                    for key, value in user_input.items()
+                    if value != MANUAL_MODEL
+                }
+                return await self.async_step_manual()
             return self.async_create_entry(
                 data={**self._settings, **_clean_models(user_input)}
             )
@@ -721,7 +746,10 @@ class HAAIOptionsFlow(OptionsFlow):
 
         return self.async_show_form(
             step_id="manual",
-            data_schema=_manual_schema(self._settings, include_options=False),
+            data_schema=_manual_schema(
+                {**self._settings, **self._manual_prefill},
+                include_options=False,
+            ),
             errors={"base": self._fetch_error}
             if self._fetch_error in ("cannot_connect", "unknown")
             else {},

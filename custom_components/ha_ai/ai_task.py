@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
+import probatio
 from aiohttp import ClientError, ClientSession, ClientTimeout
 from homeassistant.components.ai_task import (
     AITaskEntity,
@@ -210,15 +211,17 @@ class HAAIEntity(AITaskEntity):
         )
 
         response_format: dict[str, str] | None = None
+        structure_schema: dict | None = None
         if task.structure is not None:
             response_format = {"type": "json_object"}
+            structure_schema = _structure_schema(task.structure, chat_log)
 
         tools = self._chat_log_tools(chat_log)
         text = ""
         for _iteration in range(MAX_TOOL_ITERATIONS):
             message = await self._chat_message(
                 await self._messages_from_chat_log(
-                    chat_log, structured=task.structure is not None
+                    chat_log, structure_schema=structure_schema
                 ),
                 response_format,
                 tools=tools,
@@ -480,7 +483,7 @@ class HAAIEntity(AITaskEntity):
         ]
 
     async def _messages_from_chat_log(
-        self, chat_log, *, structured: bool
+        self, chat_log, *, structure_schema: dict | None
     ) -> list[dict]:
         """Convert the chat log into OpenAI messages, attachments included."""
         messages: list[dict] = []
@@ -497,10 +500,11 @@ class HAAIEntity(AITaskEntity):
             else:
                 messages.extend(_convert_content([content]))
 
-        if structured:
+        if structure_schema is not None:
             suffix = (
-                " Return only a valid JSON object matching the requested structure, "
-                "without prose or code fences."
+                " Return only a valid JSON object matching this JSON schema, "
+                "without prose or code fences: "
+                + json.dumps(structure_schema, ensure_ascii=False)
             )
             if messages and messages[0]["role"] == "system":
                 messages[0]["content"] = f"{messages[0]['content']}{suffix}"
@@ -616,6 +620,19 @@ class HAAIEntity(AITaskEntity):
         if len(parts) == 1:
             return text
         return parts
+
+
+def _structure_schema(structure, chat_log) -> dict:
+    """Convert the task's structure into a JSON schema."""
+    return probatio.to_openapi(
+        structure,
+        custom_serializer=(
+            chat_log.llm_api.custom_serializer
+            if chat_log.llm_api
+            else llm.selector_serializer
+        ),
+        openapi_version="3.1.0",
+    )
 
 
 def _message_text(message: dict) -> str:

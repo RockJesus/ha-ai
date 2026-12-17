@@ -10,7 +10,6 @@ import aiohttp
 from homeassistant.components import tts
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -21,8 +20,9 @@ from .const import (
     CONF_TTS_VOICE,
     DEFAULT_TIMEOUT,
     device_info,
+    ha_error,
     normalize_base_url,
-    provider_error_hint,
+    provider_error,
     resolve_config,
 )
 
@@ -111,19 +111,13 @@ class HAAITextToSpeechEntity(tts.TextToSpeechEntity):
                 if response.status in (401, 403):
                     body = (await response.text())[:300]
                     self._entry.async_start_reauth(self.hass)
-                    raise HomeAssistantError(
-                        provider_error_hint(response.status, body)
-                    )
+                    raise provider_error(response.status, body)
                 if response.status != 200:
                     body = (await response.text())[:300]
-                    raise HomeAssistantError(
-                        provider_error_hint(response.status, body)
-                    )
+                    raise provider_error(response.status, body)
                 audio = await response.read()
         except (aiohttp.ClientError, TimeoutError) as err:
-            raise HomeAssistantError(
-                f"连接服务商失败：{err}"
-            ) from err
+            raise ha_error("connection_failed", error=err) from err
 
         if not audio:
             return None, None

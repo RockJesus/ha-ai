@@ -22,6 +22,9 @@ CONF_TTS_MODEL = "tts_model"
 CONF_TTS_VOICE = "tts_voice"
 CONF_MAX_TOKENS = "max_tokens"
 CONF_WEB_SEARCH = "web_search"
+# LLM APIs offered to AI Task data tasks (separate from the conversation agent's
+# CONF_LLM_HASS_API, because a large toolset makes every cold request slow).
+CONF_AI_TASK_LLM_HASS_API = "ai_task_llm_hass_api"
 
 # OpenRouter web search: "off" leaves requests untouched, "plugin" is the
 # legacy always-on web plugin, everything else is an openrouter:web_search
@@ -31,6 +34,10 @@ WEB_SEARCH_ENGINES = ("auto", "native", "exa", "firecrawl", "parallel", "perplex
 
 # Voice requests synthesize / transcribe short utterances, 120s is generous.
 DEFAULT_TIMEOUT = 120
+
+# AI Task chat requests can carry a large tool catalogue and run several tool
+# rounds on a slow local model; allow ten minutes per request.
+AI_TASK_CHAT_TIMEOUT = 600
 
 # Chat completions: keep the reservation small so per-request credit checks on
 # gateways like OpenRouter do not reject the call.

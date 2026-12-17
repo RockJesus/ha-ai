@@ -73,6 +73,7 @@
           "base_url": "Base URL (optional, blank uses the provider preset)",
           "size": "Image size (for example 1024x1024)",
           "llm_hass_api": "Home Assistant APIs the agent may use (select 'assist' to control devices)",
+          "ai_task_llm_hass_api": "Home Assistant APIs AI Tasks may use (keep this small: a large toolset makes every task slow; empty means no tools)",
           "prompt": "System prompt (optional, blank uses the Home Assistant default)",
           "max_tokens": "Max response tokens (256-8192)",
           "web_search": "Web search (OpenRouter only)"

@@ -23,6 +23,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import llm, selector
 
 from .const import (
+    CONF_AI_TASK_LLM_HASS_API,
     CONF_API_KEY,
     CONF_BASE_URL,
     CONF_CHAT_MODEL,
@@ -657,6 +658,10 @@ def _settings_schema(
                 CONF_LLM_HASS_API, default=current.get(CONF_LLM_HASS_API) or ["assist"]
             ): _llm_api_selector(hass),
             vol.Optional(
+                CONF_AI_TASK_LLM_HASS_API,
+                default=current.get(CONF_AI_TASK_LLM_HASS_API) or ["assist"],
+            ): _llm_api_selector(hass),
+            vol.Optional(
                 CONF_WEB_SEARCH,
                 default=current.get(CONF_WEB_SEARCH) or WEB_SEARCH_OFF,
             ): _web_search_selector(),
@@ -708,6 +713,9 @@ class HAAIOptionsFlow(OptionsFlow):
             except (TypeError, ValueError):
                 settings[CONF_MAX_TOKENS] = DEFAULT_MAX_TOKENS
             settings[CONF_LLM_HASS_API] = settings.get(CONF_LLM_HASS_API) or []
+            settings[CONF_AI_TASK_LLM_HASS_API] = (
+                settings.get(CONF_AI_TASK_LLM_HASS_API) or []
+            )
             settings[CONF_WEB_SEARCH] = (
                 settings.get(CONF_WEB_SEARCH) or WEB_SEARCH_OFF
             )

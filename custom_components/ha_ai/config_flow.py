@@ -65,7 +65,29 @@ USE_DEFAULT = "__ha_ai_default__"
 # Sentinel that jumps to the free-text form for model ids the provider does not
 # advertise in its catalogue (for example Zhipu free models).
 MANUAL_MODEL = "__ha_ai_manual__"
-MANUAL_LABEL = "✍ 手动输入模型 ID"
+
+# Labels that embed a runtime value (or a per-field default) cannot go through
+# selector translations, so they are picked from this table by the Home
+# Assistant language. Everything static uses ``translation_key`` instead.
+_DYNAMIC_LABELS: dict[str, dict[str, str]] = {
+    "manual": {"en": "✍ Enter a model ID manually", "zh": "✍ 手动输入模型 ID"},
+    "current": {"en": "Current value · {value}", "zh": "当前值 · {value}"},
+    "default": {"en": "Use default · {value}", "zh": "使用默认 · {value}"},
+    "no_chat_model": {
+        "en": "No chat model (image generation only)",
+        "zh": "不使用聊天模型（仅生图）",
+    },
+    "no_image_model": {"en": "No image model", "zh": "不使用图像模型"},
+    "no_stt_model": {"en": "No speech-to-text model", "zh": "不使用语音转文字"},
+    "no_tts_model": {"en": "No text-to-speech model", "zh": "不使用文字转语音"},
+}
+
+
+def _dynamic_label(language: str | None, key: str, **values: str) -> str:
+    """Return the label ``key`` in Chinese for zh* languages, else English."""
+    labels = _DYNAMIC_LABELS[key]
+    text = labels["zh"] if (language or "").lower().startswith("zh") else labels["en"]
+    return text.format(**values)
 
 
 # ---------------------------------------------------------------------------
@@ -79,6 +101,7 @@ def _provider_selector() -> selector.SelectSelector:
                 for key in PROVIDERS
             ],
             mode=selector.SelectSelectorMode.DROPDOWN,
+            translation_key="provider",
         )
     )
 
@@ -101,20 +124,29 @@ CREDENTIALS_SCHEMA = vol.Schema(
 
 
 def _model_selector(
-    options: list[ModelOption], default_label: str, current: str | None
+    options: list[ModelOption],
+    default_label: str,
+    current: str | None,
+    language: str | None,
 ) -> selector.SelectSelector:
     """Build a dropdown whose first entry means 'use the provider default'."""
     entries = [selector.SelectOptionDict(value=USE_DEFAULT, label=default_label)]
     known = {option.id for option in options}
     if current and current not in known:
         entries.append(
-            selector.SelectOptionDict(value=current, label=f"当前值 · {current}")
+            selector.SelectOptionDict(
+                value=current, label=_dynamic_label(language, "current", value=current)
+            )
         )
     entries.extend(
         selector.SelectOptionDict(value=option.id, label=option.name)
         for option in options
     )
-    entries.append(selector.SelectOptionDict(value=MANUAL_MODEL, label=MANUAL_LABEL))
+    entries.append(
+        selector.SelectOptionDict(
+            value=MANUAL_MODEL, label=_dynamic_label(language, "manual")
+        )
+    )
     return selector.SelectSelector(
         selector.SelectSelectorConfig(
             options=entries,
@@ -124,17 +156,19 @@ def _model_selector(
     )
 
 
-def _default_label(provider: str, key: str, empty_label: str) -> str:
+def _default_label(
+    provider: str, key: str, empty_key: str, language: str | None
+) -> str:
     value = DEFAULTS.get(provider, {}).get(key, "")
     if not value:
-        return empty_label
-    return f"使用默认 · {value}"
+        return _dynamic_label(language, empty_key)
+    return _dynamic_label(language, "default", value=value)
 
 
 # Friendlier labels for the built-in APIs; unknown ids fall back to their name.
 _LLM_API_LABELS = {
-    "assist": "Device control（设备控制，安全）",
-    "homeassistant": "Home Assistant（完全控制，管理员级）",
+    "assist": "Device control (safe)",
+    "homeassistant": "Home Assistant (full control, admin-level)",
 }
 
 
@@ -158,14 +192,15 @@ def _llm_api_selector(hass: HomeAssistant) -> selector.SelectSelector:
             ],
             multiple=True,
             mode=selector.SelectSelectorMode.LIST,
+            translation_key="llm_hass_api",
         )
     )
 
 
 _WEB_SEARCH_LABELS = [
-    (WEB_SEARCH_OFF, "关闭"),
-    ("plugin", "插件（已弃用）"),
-    ("auto", "自动"),
+    (WEB_SEARCH_OFF, "Off"),
+    ("plugin", "Plugin (deprecated)"),
+    ("auto", "Auto"),
     ("native", "Model native"),
     ("exa", "Exa"),
     ("firecrawl", "Firecrawl"),
@@ -183,6 +218,7 @@ def _web_search_selector() -> selector.SelectSelector:
                 for value, label in _WEB_SEARCH_LABELS
             ],
             mode=selector.SelectSelectorMode.DROPDOWN,
+            translation_key="web_search",
         )
     )
 
@@ -199,14 +235,16 @@ def _catalog_schema(
     include_options: bool,
 ) -> vol.Schema:
     """Model pickers rendered as dropdowns plus the entry level settings."""
+    language = hass.config.language
     schema: dict[Any, Any] = {
         vol.Optional(
             CONF_CHAT_MODEL,
             default=((current.get(CONF_CHAT_MODEL) or "").strip() or USE_DEFAULT),
         ): _model_selector(
             catalog.by_kind(KIND_CHAT),
-            _default_label(provider, "chat_model", "不使用聊天模型（仅生图）"),
+            _default_label(provider, "chat_model", "no_chat_model", language),
             current.get(CONF_CHAT_MODEL),
+            language,
         ),
         vol.Optional(
             CONF_IMAGE_MODEL,
@@ -216,24 +254,27 @@ def _catalog_schema(
             or USE_DEFAULT,
         ): _model_selector(
             catalog.by_kind(KIND_IMAGE),
-            _default_label(provider, "image_model", "不使用图像模型"),
+            _default_label(provider, "image_model", "no_image_model", language),
             current.get(CONF_IMAGE_MODEL) or current.get(CONF_LEGACY_MODEL),
+            language,
         ),
         vol.Optional(
             CONF_STT_MODEL,
             default=((current.get(CONF_STT_MODEL) or "").strip() or USE_DEFAULT),
         ): _model_selector(
             catalog.by_kind(KIND_STT),
-            _default_label(provider, "stt_model", "不使用语音转文字"),
+            _default_label(provider, "stt_model", "no_stt_model", language),
             current.get(CONF_STT_MODEL),
+            language,
         ),
         vol.Optional(
             CONF_TTS_MODEL,
             default=((current.get(CONF_TTS_MODEL) or "").strip() or USE_DEFAULT),
         ): _model_selector(
             catalog.by_kind(KIND_TTS),
-            _default_label(provider, "tts_model", "不使用文字转语音"),
+            _default_label(provider, "tts_model", "no_tts_model", language),
             current.get(CONF_TTS_MODEL),
+            language,
         ),
         vol.Optional(
             CONF_TTS_VOICE, default=(current.get(CONF_TTS_VOICE) or "").strip()

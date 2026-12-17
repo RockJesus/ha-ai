@@ -55,7 +55,8 @@ from .const import (
     WEB_SEARCH_OFF,
     apply_web_search,
     device_info,
-    provider_error_hint,
+    ha_error,
+    provider_error,
 )
 
 PARALLEL_UPDATES = 1
@@ -166,11 +167,11 @@ class HAAIEntity(AITaskEntity):
     ) -> GenDataTaskResult:
         """Generate structured or free-form data with the chat model."""
         if not self._chat_model:
-            raise HomeAssistantError("该条目没有配置对话模型，请到集成选项里重新选择。")
+            raise ha_error("no_chat_model")
 
         instructions = (task.instructions or "").strip()
         if not instructions:
-            raise HomeAssistantError("任务指令为空，请填写要生成的内容。")
+            raise ha_error("empty_task_instructions")
 
         system_prompt = DATA_SYSTEM_PROMPT
         response_format: dict[str, str] | None = None
@@ -213,7 +214,7 @@ class HAAIEntity(AITaskEntity):
     async def _async_evaluate(self, task: EvaluationTask) -> EvaluationTaskResult:
         """Answer the evaluation questions with the chat model."""
         if not self._chat_model:
-            raise HomeAssistantError("该条目没有配置对话模型，请到集成选项里重新选择。")
+            raise ha_error("no_chat_model")
 
         questions = task.questions or {}
         if not questions:
@@ -268,11 +269,11 @@ class HAAIEntity(AITaskEntity):
     ) -> GenImageTaskResult:
         """Generate an image based on the task instructions."""
         if not self._image_model:
-            raise HomeAssistantError("该条目没有配置图像模型，请到集成选项里重新选择。")
+            raise ha_error("no_image_model")
 
         prompt = (task.instructions or "").strip()
         if not prompt:
-            raise HomeAssistantError("图像提示词为空，请填写要画的内容。")
+            raise ha_error("empty_image_prompt")
 
         session = async_get_clientsession(self.hass)
 
@@ -282,7 +283,7 @@ class HAAIEntity(AITaskEntity):
             else:
                 image_data, mime_type = await self._images_api(session, prompt)
         except (ClientError, asyncio.TimeoutError, TimeoutError) as err:
-            raise HomeAssistantError(f"连接服务商失败：{err}") from err
+            raise ha_error("connection_failed", error=err) from err
 
         real_width, real_height = _image_dimensions(image_data)
 
@@ -310,10 +311,10 @@ class HAAIEntity(AITaskEntity):
         async with session.get(url, params=params, timeout=REQUEST_TIMEOUT) as resp:
             if resp.status != 200:
                 body = await resp.text()
-                raise HomeAssistantError(provider_error_hint(resp.status, body))
+                raise provider_error(resp.status, body)
             content = await resp.read()
             if not content:
-                raise HomeAssistantError("服务商没有返回图片内容，请稍后重试。")
+                raise ha_error("no_image_returned")
             return content, _normalize_mime(resp.content_type, url)
 
     async def _images_api(
@@ -365,9 +366,9 @@ class HAAIEntity(AITaskEntity):
 
         if status in (401, 403):
             self._entry.async_start_reauth(self.hass)
-            raise HomeAssistantError(provider_error_hint(status, text))
+            raise provider_error(status, text)
         if status != 200:
-            raise HomeAssistantError(provider_error_hint(status, text))
+            raise provider_error(status, text)
 
         try:
             body = json.loads(text)
@@ -382,7 +383,7 @@ class HAAIEntity(AITaskEntity):
             try:
                 return base64.b64decode(b64), "image/png"
             except ValueError as err:
-                raise HomeAssistantError("服务商返回的图片数据无法解析。") from err
+                raise ha_error("invalid_image_data") from err
 
         image_url = item.get("url") or body.get("url")
         if not image_url:
@@ -392,14 +393,12 @@ class HAAIEntity(AITaskEntity):
 
         async with session.get(image_url, timeout=REQUEST_TIMEOUT) as resp:
             if resp.status != 200:
-                raise HomeAssistantError(
-                    provider_error_hint(resp.status, "下载生成的图片失败")
-                )
+                raise provider_error(resp.status, "Failed to download the generated image")
             content = await resp.read()
             mime_type = _normalize_mime(resp.content_type, image_url)
 
         if not content:
-            raise HomeAssistantError("服务商没有返回图片内容，请稍后重试。")
+            raise ha_error("no_image_returned")
 
         return content, mime_type
 
@@ -440,9 +439,9 @@ class HAAIEntity(AITaskEntity):
 
         if status in (401, 403):
             self._entry.async_start_reauth(self.hass)
-            raise HomeAssistantError(provider_error_hint(status, text))
+            raise provider_error(status, text)
         if status != 200:
-            raise HomeAssistantError(provider_error_hint(status, text))
+            raise provider_error(status, text)
 
         try:
             body = json.loads(text)
@@ -486,7 +485,7 @@ class HAAIEntity(AITaskEntity):
             ) as resp:
                 return resp.status, await resp.text()
         except (ClientError, asyncio.TimeoutError, TimeoutError) as err:
-            raise HomeAssistantError(f"连接服务商失败：{err}") from err
+            raise ha_error("connection_failed", error=err) from err
 
     async def _build_user_content(
         self, text: str, attachments

@@ -35,7 +35,6 @@ from homeassistant.components.ai_task import (
 )
 from homeassistant.components import conversation as ha_conversation
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_LLM_HASS_API
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
@@ -43,6 +42,8 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
+    AI_TASK_CHAT_TIMEOUT,
+    CONF_AI_TASK_LLM_HASS_API,
     CONF_API_KEY,
     CONF_BASE_URL,
     CONF_CHAT_MODEL,
@@ -73,6 +74,7 @@ from .conversation import (
 
 PARALLEL_UPDATES = 1
 REQUEST_TIMEOUT = ClientTimeout(total=180)
+CHAT_TIMEOUT = ClientTimeout(total=AI_TASK_CHAT_TIMEOUT)
 
 DATA_SYSTEM_PROMPT = (
     "You are a helpful assistant inside Home Assistant. "
@@ -154,10 +156,13 @@ class HAAIEntity(AITaskEntity):
         self._size: str = data.get(CONF_SIZE, DEFAULT_SIZE)
         self._width, self._height = _parse_size(self._size)
         self._web_search: str = data.get(CONF_WEB_SEARCH) or WEB_SEARCH_OFF
-        # Same LLM API selection as the conversation agent. An explicit empty
-        # selection means "no Home Assistant tools" for data tasks.
+        # Own LLM API selection, default "assist"; the conversation agent's list
+        # is not reused because a large toolset makes cold requests very slow.
+        # An explicit empty selection means "no Home Assistant tools".
         self._llm_hass_api: list[str] = _as_api_list(
-            data[CONF_LLM_HASS_API] if CONF_LLM_HASS_API in data else ["assist"]
+            data[CONF_AI_TASK_LLM_HASS_API]
+            if CONF_AI_TASK_LLM_HASS_API in data
+            else ["assist"]
         )
 
         features = AITaskEntityFeature(0)
@@ -587,10 +592,12 @@ class HAAIEntity(AITaskEntity):
         }
         try:
             async with session.post(
-                endpoint, json=payload, headers=headers, timeout=REQUEST_TIMEOUT
+                endpoint, json=payload, headers=headers, timeout=CHAT_TIMEOUT
             ) as resp:
                 return resp.status, await resp.text()
-        except (ClientError, asyncio.TimeoutError, TimeoutError) as err:
+        except (asyncio.TimeoutError, TimeoutError) as err:
+            raise ha_error("request_timeout") from err
+        except ClientError as err:
             raise ha_error("connection_failed", error=err) from err
 
     async def _build_user_content(

@@ -73,6 +73,7 @@
           "base_url": "Base URL（选填，留空用默认地址）",
           "size": "图像尺寸（例如 1024x1024）",
           "llm_hass_api": "允许对话代理使用的 Home Assistant API（勾选“assist”即可控制设备）",
+          "ai_task_llm_hass_api": "允许 AI 任务使用的 Home Assistant API（请保持精简：工具越多每次任务越慢；留空表示不提供任何工具）",
           "prompt": "系统提示词（选填，留空使用 Home Assistant 默认提示词）",
           "max_tokens": "回复最大 Token（256-8192）",
           "web_search": "网页搜索（仅 OpenRouter 生效）"

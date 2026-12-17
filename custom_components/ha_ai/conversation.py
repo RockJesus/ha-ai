@@ -33,8 +33,9 @@ from .const import (
     DOMAIN,
     apply_web_search,
     device_info,
+    ha_error,
     normalize_base_url,
-    provider_error_hint,
+    provider_error,
     resolve_config,
 )
 
@@ -216,15 +217,15 @@ class HAAIConversationEntity(conversation.ConversationEntity):
                 if response.status in (401, 403):
                     body = (await response.text())[:300]
                     self._entry.async_start_reauth(self.hass)
-                    raise HomeAssistantError(provider_error_hint(response.status, body))
+                    raise provider_error(response.status, body)
                 if response.status != 200:
                     body = (await response.text())[:300]
-                    raise HomeAssistantError(provider_error_hint(response.status, body))
+                    raise provider_error(response.status, body)
                 data = await response.json()
         except aiohttp.ClientError as err:
-            raise HomeAssistantError(f"连接服务商失败：{err}") from err
+            raise ha_error("connection_failed", error=err) from err
         except TimeoutError as err:
-            raise HomeAssistantError("请求服务商超时，请稍后重试。") from err
+            raise ha_error("request_timeout") from err
 
         try:
             return data["choices"][0]["message"]

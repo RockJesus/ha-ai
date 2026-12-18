@@ -73,6 +73,7 @@
           "base_url": "Base URL (optional, blank uses the provider preset)",
           "size": "Image size (for example 1024x1024)",
           "llm_hass_api": "Home Assistant APIs the agent may use (select 'assist' to control devices)",
+          "ai_task_llm_hass_api": "Home Assistant APIs AI Tasks may use (keep this small: a large toolset makes every task slow; empty means no tools)",
           "prompt": "System prompt (optional, blank uses the Home Assistant default)",
           "max_tokens": "Max response tokens (256-8192)",
           "web_search": "Web search (OpenRouter only)"
@@ -107,6 +108,107 @@
       "invalid_auth": "The provider rejected this API key.",
       "cannot_connect": "Could not load the model list from this provider.",
       "unknown": "Unexpected error while loading the model list."
+    }
+  },
+  "exceptions": {
+    "no_chat_model": {
+      "message": "This entry has no chat model configured. Choose one in the integration options."
+    },
+    "empty_task_instructions": {
+      "message": "The task instructions are empty. Enter what you want generated."
+    },
+    "no_image_model": {
+      "message": "This entry has no image model configured. Choose one in the integration options."
+    },
+    "empty_image_prompt": {
+      "message": "The image prompt is empty. Enter what you want drawn."
+    },
+    "connection_failed": {
+      "message": "Could not connect to the provider: {error}"
+    },
+    "request_timeout": {
+      "message": "The request to the provider timed out. Please try again later."
+    },
+    "no_image_returned": {
+      "message": "The provider returned no image content. Please try again later."
+    },
+    "invalid_image_data": {
+      "message": "The image data returned by the provider could not be parsed."
+    },
+    "no_transcript": {
+      "message": "The provider returned no text. The audio may be empty or the language may not match."
+    },
+    "provider_insufficient_balance": {
+      "message": "The provider account balance or quota is insufficient. Top up and try again, or switch to another provider or key."
+    },
+    "provider_invalid_key": {
+      "message": "The API key is invalid or does not have access to this model. Re-authenticate or use a different key."
+    },
+    "provider_rate_limited": {
+      "message": "Too many requests, or the provider is rate limiting you. Please try again later."
+    },
+    "provider_payload_too_large": {
+      "message": "The prompt exceeds the provider's limit (HTTP 413). Expose fewer entities to the conversation agent, or use a provider or key with a larger context window."
+    },
+    "provider_not_found": {
+      "message": "The provider does not have this model, or the endpoint does not exist. Pick the model again from the dropdown."
+    },
+    "provider_unavailable": {
+      "message": "The provider is temporarily unavailable (HTTP {status}). Please try again later."
+    },
+    "provider_error": {
+      "message": "The provider returned an error (HTTP {status})."
+    },
+    "provider_error_detail": {
+      "message": "The provider returned an error (HTTP {status}): {detail}"
+    }
+  },
+  "selector": {
+    "provider": {
+      "options": {
+        "pollinations": "China · Pollinations (free, no key needed)",
+        "siliconflow": "China · SiliconFlow",
+        "volcengine": "China · Volcano Engine Ark (Doubao / Seedream)",
+        "dashscope": "China · Alibaba Cloud Model Studio DashScope (Qwen)",
+        "zhipu": "China · Zhipu GLM",
+        "moonshot": "China · Moonshot AI Kimi",
+        "stepfun": "China · StepFun",
+        "minimax": "China · MiniMax",
+        "hunyuan": "China · Tencent Hunyuan",
+        "spark": "China · iFlytek Spark",
+        "baichuan": "China · Baichuan AI",
+        "openai": "International · OpenAI",
+        "openrouter": "International · OpenRouter (aggregator, includes Chinese models)",
+        "gemini": "International · Google Gemini (OpenAI-compatible)",
+        "groq": "International · Groq",
+        "mistral": "International · Mistral",
+        "together": "International · Together AI",
+        "deepseek": "International · DeepSeek (official)",
+        "xai": "International · xAI Grok",
+        "fireworks": "International · Fireworks AI",
+        "cerebras": "International · Cerebras",
+        "ollama": "Local · Ollama (no key needed)",
+        "lmstudio": "Local · LM Studio (no key needed)",
+        "openai_compatible": "Custom · OpenAI-compatible endpoint"
+      }
+    },
+    "llm_hass_api": {
+      "options": {
+        "assist": "Device control (safe)",
+        "homeassistant": "Home Assistant (full control, admin-level)"
+      }
+    },
+    "web_search": {
+      "options": {
+        "off": "Off",
+        "plugin": "Plugin (deprecated)",
+        "auto": "Auto",
+        "native": "Model native",
+        "exa": "Exa",
+        "firecrawl": "Firecrawl",
+        "parallel": "Parallel",
+        "perplexity": "Perplexity"
+      }
     }
   }
 }

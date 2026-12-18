@@ -73,6 +73,7 @@
           "base_url": "Base URL（选填，留空用默认地址）",
           "size": "图像尺寸（例如 1024x1024）",
           "llm_hass_api": "允许对话代理使用的 Home Assistant API（勾选“assist”即可控制设备）",
+          "ai_task_llm_hass_api": "允许 AI 任务使用的 Home Assistant API（请保持精简：工具越多每次任务越慢；留空表示不提供任何工具）",
           "prompt": "系统提示词（选填，留空使用 Home Assistant 默认提示词）",
           "max_tokens": "回复最大 Token（256-8192）",
           "web_search": "网页搜索（仅 OpenRouter 生效）"
@@ -107,6 +108,107 @@
       "invalid_auth": "服务商拒绝了这个 API Key。",
       "cannot_connect": "无法从该服务商读取模型列表。",
       "unknown": "读取模型列表时发生未知错误。"
+    }
+  },
+  "exceptions": {
+    "no_chat_model": {
+      "message": "该条目没有配置对话模型，请到集成选项里重新选择。"
+    },
+    "empty_task_instructions": {
+      "message": "任务指令为空，请填写要生成的内容。"
+    },
+    "no_image_model": {
+      "message": "该条目没有配置图像模型，请到集成选项里重新选择。"
+    },
+    "empty_image_prompt": {
+      "message": "图像提示词为空，请填写要画的内容。"
+    },
+    "connection_failed": {
+      "message": "连接服务商失败：{error}"
+    },
+    "request_timeout": {
+      "message": "请求服务商超时，请稍后重试。"
+    },
+    "no_image_returned": {
+      "message": "服务商没有返回图片内容，请稍后重试。"
+    },
+    "invalid_image_data": {
+      "message": "服务商返回的图片数据无法解析。"
+    },
+    "no_transcript": {
+      "message": "服务商没有返回文字，可能是音频为空或语言不匹配。"
+    },
+    "provider_insufficient_balance": {
+      "message": "服务商账户余额或额度不足，请充值后重试，或先换用其他服务商/Key。"
+    },
+    "provider_invalid_key": {
+      "message": "API Key 无效或没有该模型的权限，请重新认证或更换 Key。"
+    },
+    "provider_rate_limited": {
+      "message": "请求过于频繁或触发限流，请稍后再试。"
+    },
+    "provider_payload_too_large": {
+      "message": "提示词超出服务商上限（HTTP 413）：请减少公开给对话代理的实体数量，或改用上下文更大的服务商/Key。"
+    },
+    "provider_not_found": {
+      "message": "该服务商没有这个模型或接口不存在，请在下拉里重新选择模型。"
+    },
+    "provider_unavailable": {
+      "message": "服务商暂时不可用（HTTP {status}），请稍后重试。"
+    },
+    "provider_error": {
+      "message": "服务商返回错误（HTTP {status}）。"
+    },
+    "provider_error_detail": {
+      "message": "服务商返回错误（HTTP {status}）：{detail}"
+    }
+  },
+  "selector": {
+    "provider": {
+      "options": {
+        "pollinations": "国内 · Pollinations（免费，无需 Key）",
+        "siliconflow": "国内 · 硅基流动 SiliconFlow",
+        "volcengine": "国内 · 火山方舟 Ark（豆包 / Seedream）",
+        "dashscope": "国内 · 阿里云百炼 DashScope（通义千问）",
+        "zhipu": "国内 · 智谱 GLM",
+        "moonshot": "国内 · 月之暗面 Kimi",
+        "stepfun": "国内 · 阶跃星辰 StepFun",
+        "minimax": "国内 · MiniMax",
+        "hunyuan": "国内 · 腾讯混元",
+        "spark": "国内 · 讯飞星火",
+        "baichuan": "国内 · 百川智能",
+        "openai": "海外 · OpenAI",
+        "openrouter": "海外 · OpenRouter（聚合，含国内模型）",
+        "gemini": "海外 · Google Gemini（OpenAI 兼容）",
+        "groq": "海外 · Groq",
+        "mistral": "海外 · Mistral",
+        "together": "海外 · Together AI",
+        "deepseek": "海外 · DeepSeek 官方",
+        "xai": "海外 · xAI Grok",
+        "fireworks": "海外 · Fireworks AI",
+        "cerebras": "海外 · Cerebras",
+        "ollama": "本地 · Ollama（无需 Key）",
+        "lmstudio": "本地 · LM Studio（无需 Key）",
+        "openai_compatible": "自定义 · OpenAI 兼容接口"
+      }
+    },
+    "llm_hass_api": {
+      "options": {
+        "assist": "Device control（设备控制，安全）",
+        "homeassistant": "Home Assistant（完全控制，管理员级）"
+      }
+    },
+    "web_search": {
+      "options": {
+        "off": "关闭",
+        "plugin": "插件（已弃用）",
+        "auto": "自动",
+        "native": "Model native",
+        "exa": "Exa",
+        "firecrawl": "Firecrawl",
+        "parallel": "Parallel",
+        "perplexity": "Perplexity"
+      }
     }
   }
 }

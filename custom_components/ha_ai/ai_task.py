@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
+import probatio
 from aiohttp import ClientError, ClientSession, ClientTimeout
 from homeassistant.components.ai_task import (
     AITaskEntity,
@@ -32,13 +33,17 @@ from homeassistant.components.ai_task import (
     NoulAnswer,
     ScoreAnswer,
 )
+from homeassistant.components import conversation as ha_conversation
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import llm
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
+    AI_TASK_CHAT_TIMEOUT,
+    CONF_AI_TASK_LLM_HASS_API,
     CONF_API_KEY,
     CONF_BASE_URL,
     CONF_CHAT_MODEL,
@@ -49,17 +54,27 @@ from .const import (
     CONF_WEB_SEARCH,
     DEFAULT_SIZE,
     DEFAULTS,
+    DOMAIN,
     PROVIDER_POLLINATIONS,
     PROVIDER_SILICONFLOW,
     PROVIDER_VOLCENGINE,
     WEB_SEARCH_OFF,
     apply_web_search,
     device_info,
-    provider_error_hint,
+    ha_error,
+    provider_error,
+)
+from .conversation import (
+    MAX_TOOL_ITERATIONS,
+    HAAIConversationEntity,
+    _as_api_list,
+    _convert_content,
+    _format_tool,
 )
 
 PARALLEL_UPDATES = 1
 REQUEST_TIMEOUT = ClientTimeout(total=180)
+CHAT_TIMEOUT = ClientTimeout(total=AI_TASK_CHAT_TIMEOUT)
 
 DATA_SYSTEM_PROMPT = (
     "You are a helpful assistant inside Home Assistant. "
@@ -141,6 +156,14 @@ class HAAIEntity(AITaskEntity):
         self._size: str = data.get(CONF_SIZE, DEFAULT_SIZE)
         self._width, self._height = _parse_size(self._size)
         self._web_search: str = data.get(CONF_WEB_SEARCH) or WEB_SEARCH_OFF
+        # Own LLM API selection, default "assist"; the conversation agent's list
+        # is not reused because a large toolset makes cold requests very slow.
+        # An explicit empty selection means "no Home Assistant tools".
+        self._llm_hass_api: list[str] = _as_api_list(
+            data[CONF_AI_TASK_LLM_HASS_API]
+            if CONF_AI_TASK_LLM_HASS_API in data
+            else ["assist"]
+        )
 
         features = AITaskEntityFeature(0)
         if self._image_model:
@@ -166,32 +189,69 @@ class HAAIEntity(AITaskEntity):
     ) -> GenDataTaskResult:
         """Generate structured or free-form data with the chat model."""
         if not self._chat_model:
-            raise HomeAssistantError("该条目没有配置对话模型，请到集成选项里重新选择。")
+            raise ha_error("no_chat_model")
 
         instructions = (task.instructions or "").strip()
         if not instructions:
-            raise HomeAssistantError("任务指令为空，请填写要生成的内容。")
+            raise ha_error("empty_task_instructions")
 
-        system_prompt = DATA_SYSTEM_PROMPT
-        response_format: dict[str, str] | None = None
-        if task.structure is not None:
-            system_prompt += (
-                " Return only a valid JSON object matching the requested structure, "
-                "without prose or code fences."
-            )
-            response_format = {"type": "json_object"}
-
-        messages = [{"role": "system", "content": system_prompt}]
-        messages.append(
-            {
-                "role": "user",
-                "content": await self._build_user_content(
-                    instructions, task.attachments
-                ),
-            }
+        # Core only hands data tasks an LLM API when a Python caller sets
+        # task.llm_api; the ai_task.generate_data action has no such field.
+        # Attach the entry's configured API here so the model gets the
+        # exposed-entity overview and can call Home Assistant tools.
+        valid_api_ids = {api.id for api in llm.async_get_apis(self.hass)}
+        llm_apis = [api for api in self._llm_hass_api if api in valid_api_ids]
+        await chat_log.async_provide_llm_data(
+            llm.LLMContext(
+                platform=DOMAIN,
+                context=self._context,
+                language=None,
+                assistant=ha_conversation.DOMAIN,
+                device_id=None,
+                agent_id=self.entity_id,
+            ),
+            llm_apis or None,
+            DATA_SYSTEM_PROMPT,
+            None,
         )
 
-        text = await self._chat(messages, response_format)
+        response_format: dict[str, str] | None = None
+        structure_schema: dict | None = None
+        if task.structure is not None:
+            response_format = {"type": "json_object"}
+            structure_schema = _structure_schema(task.structure, chat_log)
+
+        tools = self._chat_log_tools(chat_log)
+        text = ""
+        for _iteration in range(MAX_TOOL_ITERATIONS):
+            message = await self._chat_message(
+                await self._messages_from_chat_log(
+                    chat_log, structure_schema=structure_schema
+                ),
+                response_format,
+                tools=tools,
+            )
+            tool_calls = HAAIConversationEntity._build_tool_calls(
+                message.get("tool_calls") or []
+            )
+            text = _message_text(message)
+            async for _result in chat_log.async_add_assistant_content(
+                ha_conversation.AssistantContent(
+                    agent_id=self.entity_id,
+                    content=text or None,
+                    tool_calls=tool_calls or None,
+                )
+            ):
+                pass
+            if not chat_log.unresponded_tool_results:
+                break
+        else:
+            raise HomeAssistantError(
+                f"The model kept calling tools after {MAX_TOOL_ITERATIONS} rounds"
+            )
+
+        if not text:
+            raise HomeAssistantError("Chat API returned an empty message")
 
         data: object = text
         if task.structure is not None:
@@ -213,7 +273,7 @@ class HAAIEntity(AITaskEntity):
     async def _async_evaluate(self, task: EvaluationTask) -> EvaluationTaskResult:
         """Answer the evaluation questions with the chat model."""
         if not self._chat_model:
-            raise HomeAssistantError("该条目没有配置对话模型，请到集成选项里重新选择。")
+            raise ha_error("no_chat_model")
 
         questions = task.questions or {}
         if not questions:
@@ -268,11 +328,11 @@ class HAAIEntity(AITaskEntity):
     ) -> GenImageTaskResult:
         """Generate an image based on the task instructions."""
         if not self._image_model:
-            raise HomeAssistantError("该条目没有配置图像模型，请到集成选项里重新选择。")
+            raise ha_error("no_image_model")
 
         prompt = (task.instructions or "").strip()
         if not prompt:
-            raise HomeAssistantError("图像提示词为空，请填写要画的内容。")
+            raise ha_error("empty_image_prompt")
 
         session = async_get_clientsession(self.hass)
 
@@ -282,7 +342,7 @@ class HAAIEntity(AITaskEntity):
             else:
                 image_data, mime_type = await self._images_api(session, prompt)
         except (ClientError, asyncio.TimeoutError, TimeoutError) as err:
-            raise HomeAssistantError(f"连接服务商失败：{err}") from err
+            raise ha_error("connection_failed", error=err) from err
 
         real_width, real_height = _image_dimensions(image_data)
 
@@ -310,10 +370,10 @@ class HAAIEntity(AITaskEntity):
         async with session.get(url, params=params, timeout=REQUEST_TIMEOUT) as resp:
             if resp.status != 200:
                 body = await resp.text()
-                raise HomeAssistantError(provider_error_hint(resp.status, body))
+                raise provider_error(resp.status, body)
             content = await resp.read()
             if not content:
-                raise HomeAssistantError("服务商没有返回图片内容，请稍后重试。")
+                raise ha_error("no_image_returned")
             return content, _normalize_mime(resp.content_type, url)
 
     async def _images_api(
@@ -365,9 +425,9 @@ class HAAIEntity(AITaskEntity):
 
         if status in (401, 403):
             self._entry.async_start_reauth(self.hass)
-            raise HomeAssistantError(provider_error_hint(status, text))
+            raise provider_error(status, text)
         if status != 200:
-            raise HomeAssistantError(provider_error_hint(status, text))
+            raise provider_error(status, text)
 
         try:
             body = json.loads(text)
@@ -382,7 +442,7 @@ class HAAIEntity(AITaskEntity):
             try:
                 return base64.b64decode(b64), "image/png"
             except ValueError as err:
-                raise HomeAssistantError("服务商返回的图片数据无法解析。") from err
+                raise ha_error("invalid_image_data") from err
 
         image_url = item.get("url") or body.get("url")
         if not image_url:
@@ -392,14 +452,12 @@ class HAAIEntity(AITaskEntity):
 
         async with session.get(image_url, timeout=REQUEST_TIMEOUT) as resp:
             if resp.status != 200:
-                raise HomeAssistantError(
-                    provider_error_hint(resp.status, "下载生成的图片失败")
-                )
+                raise provider_error(resp.status, "Failed to download the generated image")
             content = await resp.read()
             mime_type = _normalize_mime(resp.content_type, image_url)
 
         if not content:
-            raise HomeAssistantError("服务商没有返回图片内容，请稍后重试。")
+            raise ha_error("no_image_returned")
 
         return content, mime_type
 
@@ -412,7 +470,63 @@ class HAAIEntity(AITaskEntity):
         response_format: dict[str, str] | None = None,
         max_tokens: int = 2000,
     ) -> str:
-        """Call an OpenAI-style chat completions endpoint."""
+        """Call the chat endpoint and return the reply text."""
+        message = await self._chat_message(messages, response_format, max_tokens)
+        content = _message_text(message)
+        if not content:
+            raise HomeAssistantError("Chat API returned an empty message")
+        return content
+
+    @staticmethod
+    def _chat_log_tools(chat_log) -> list[dict] | None:
+        """Return the chat log's Home Assistant tools in OpenAI format."""
+        if not (chat_log.llm_api and chat_log.llm_api.tools):
+            return None
+        return [
+            _format_tool(tool, chat_log.llm_api.custom_serializer)
+            for tool in chat_log.llm_api.tools
+        ]
+
+    async def _messages_from_chat_log(
+        self, chat_log, *, structure_schema: dict | None
+    ) -> list[dict]:
+        """Convert the chat log into OpenAI messages, attachments included."""
+        messages: list[dict] = []
+        for content in chat_log.content:
+            if isinstance(content, ha_conversation.UserContent):
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": await self._build_user_content(
+                            content.content, content.attachments
+                        ),
+                    }
+                )
+            else:
+                messages.extend(_convert_content([content]))
+
+        if structure_schema is not None:
+            suffix = (
+                " Return only a valid JSON object matching this JSON schema, "
+                "without prose or code fences: "
+                + json.dumps(structure_schema, ensure_ascii=False)
+            )
+            if messages and messages[0]["role"] == "system":
+                messages[0]["content"] = f"{messages[0]['content']}{suffix}"
+            else:
+                messages.insert(
+                    0, {"role": "system", "content": DATA_SYSTEM_PROMPT + suffix}
+                )
+        return messages
+
+    async def _chat_message(
+        self,
+        messages: list[dict],
+        response_format: dict[str, str] | None = None,
+        max_tokens: int = 2000,
+        tools: list[dict] | None = None,
+    ) -> dict:
+        """Call an OpenAI-style chat completions endpoint, return the message."""
         payload: dict[str, object] = {
             "model": self._chat_model,
             "messages": messages,
@@ -421,6 +535,9 @@ class HAAIEntity(AITaskEntity):
         }
         if response_format is not None:
             payload["response_format"] = response_format
+        if tools:
+            payload["tools"] = list(tools)
+            payload["tool_choice"] = "auto"
 
         apply_web_search(
             payload, {CONF_WEB_SEARCH: self._web_search}, self._base_url
@@ -440,9 +557,9 @@ class HAAIEntity(AITaskEntity):
 
         if status in (401, 403):
             self._entry.async_start_reauth(self.hass)
-            raise HomeAssistantError(provider_error_hint(status, text))
+            raise provider_error(status, text)
         if status != 200:
-            raise HomeAssistantError(provider_error_hint(status, text))
+            raise provider_error(status, text)
 
         try:
             body = json.loads(text)
@@ -458,18 +575,11 @@ class HAAIEntity(AITaskEntity):
             )
 
         message = choices[0].get("message") or {}
-        content = message.get("content")
-        if isinstance(content, list):
-            content = "".join(
-                part.get("text", "")
-                for part in content
-                if isinstance(part, dict)
-            )
-        if not content:
+        if not message.get("content") and not message.get("tool_calls"):
             raise HomeAssistantError(
                 f"Chat API returned an empty message: {text[:200]}"
             )
-        return content.strip()
+        return message
 
     async def _post_chat(
         self, session: ClientSession, payload: dict[str, object]
@@ -482,11 +592,13 @@ class HAAIEntity(AITaskEntity):
         }
         try:
             async with session.post(
-                endpoint, json=payload, headers=headers, timeout=REQUEST_TIMEOUT
+                endpoint, json=payload, headers=headers, timeout=CHAT_TIMEOUT
             ) as resp:
                 return resp.status, await resp.text()
-        except (ClientError, asyncio.TimeoutError, TimeoutError) as err:
-            raise HomeAssistantError(f"连接服务商失败：{err}") from err
+        except (asyncio.TimeoutError, TimeoutError) as err:
+            raise ha_error("request_timeout") from err
+        except ClientError as err:
+            raise ha_error("connection_failed", error=err) from err
 
     async def _build_user_content(
         self, text: str, attachments
@@ -515,6 +627,29 @@ class HAAIEntity(AITaskEntity):
         if len(parts) == 1:
             return text
         return parts
+
+
+def _structure_schema(structure, chat_log) -> dict:
+    """Convert the task's structure into a JSON schema."""
+    return probatio.to_openapi(
+        structure,
+        custom_serializer=(
+            chat_log.llm_api.custom_serializer
+            if chat_log.llm_api
+            else llm.selector_serializer
+        ),
+        openapi_version="3.1.0",
+    )
+
+
+def _message_text(message: dict) -> str:
+    """Return the text of a chat completions message."""
+    content = message.get("content")
+    if isinstance(content, list):
+        content = "".join(
+            part.get("text", "") for part in content if isinstance(part, dict)
+        )
+    return (content or "").strip()
 
 
 def _read_b64(path) -> str:

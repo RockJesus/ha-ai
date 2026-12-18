@@ -27,6 +27,10 @@
   <a href="https://github.com/RockJesus/ha-ai/blob/main/LICENSE"><img src="https://img.shields.io/github/license/RockJesus/ha-ai?style=flat-square&color=2EA44F" alt="MIT License"></a>
 </p>
 
+<p align="center">
+  <sub><a href="readme-en.md">English README</a> · 简体中文</sub>
+</p>
+
 ---
 
 ## 为什么用它

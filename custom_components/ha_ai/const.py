@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 
 DOMAIN = "ha_ai"
@@ -21,6 +22,9 @@ CONF_TTS_MODEL = "tts_model"
 CONF_TTS_VOICE = "tts_voice"
 CONF_MAX_TOKENS = "max_tokens"
 CONF_WEB_SEARCH = "web_search"
+# LLM APIs offered to AI Task data tasks (separate from the conversation agent's
+# CONF_LLM_HASS_API, because a large toolset makes every cold request slow).
+CONF_AI_TASK_LLM_HASS_API = "ai_task_llm_hass_api"
 
 # OpenRouter web search: "off" leaves requests untouched, "plugin" is the
 # legacy always-on web plugin, everything else is an openrouter:web_search
@@ -30,6 +34,10 @@ WEB_SEARCH_ENGINES = ("auto", "native", "exa", "firecrawl", "parallel", "perplex
 
 # Voice requests synthesize / transcribe short utterances, 120s is generous.
 DEFAULT_TIMEOUT = 120
+
+# AI Task chat requests can carry a large tool catalogue and run several tool
+# rounds on a slow local model; allow ten minutes per request.
+AI_TASK_CHAT_TIMEOUT = 600
 
 # Chat completions: keep the reservation small so per-request credit checks on
 # gateways like OpenRouter do not reject the call.
@@ -67,7 +75,7 @@ PROVIDER_CUSTOM = "openai_compatible"
 
 # Grouped so the dropdown reads China -> overseas -> local -> custom.
 PROVIDERS = [
-    # 国内
+    # China
     PROVIDER_POLLINATIONS,
     PROVIDER_SILICONFLOW,
     PROVIDER_VOLCENGINE,
@@ -79,7 +87,7 @@ PROVIDERS = [
     PROVIDER_HUNYUAN,
     PROVIDER_SPARK,
     PROVIDER_BAICHUAN,
-    # 海外
+    # International
     PROVIDER_OPENAI,
     PROVIDER_OPENROUTER,
     PROVIDER_GEMINI,
@@ -90,10 +98,10 @@ PROVIDERS = [
     PROVIDER_XAI,
     PROVIDER_FIREWORKS,
     PROVIDER_CEREBRAS,
-    # 本地
+    # Local
     PROVIDER_OLLAMA,
     PROVIDER_LMSTUDIO,
-    # 自定义
+    # Custom
     PROVIDER_CUSTOM,
 ]
 
@@ -105,30 +113,30 @@ KEYLESS_PROVIDERS = {
 }
 
 PROVIDER_LABELS = {
-    PROVIDER_POLLINATIONS: "国内 · Pollinations（免费，无需 Key）",
-    PROVIDER_SILICONFLOW: "国内 · 硅基流动 SiliconFlow",
-    PROVIDER_VOLCENGINE: "国内 · 火山方舟 Ark（豆包 / Seedream）",
-    PROVIDER_DASHSCOPE: "国内 · 阿里云百炼 DashScope（通义千问）",
-    PROVIDER_ZHIPU: "国内 · 智谱 GLM",
-    PROVIDER_MOONSHOT: "国内 · 月之暗面 Kimi",
-    PROVIDER_STEPFUN: "国内 · 阶跃星辰 StepFun",
-    PROVIDER_MINIMAX: "国内 · MiniMax",
-    PROVIDER_HUNYUAN: "国内 · 腾讯混元",
-    PROVIDER_SPARK: "国内 · 讯飞星火",
-    PROVIDER_BAICHUAN: "国内 · 百川智能",
-    PROVIDER_OPENAI: "海外 · OpenAI",
-    PROVIDER_OPENROUTER: "海外 · OpenRouter（聚合，含国内模型）",
-    PROVIDER_GEMINI: "海外 · Google Gemini（OpenAI 兼容）",
-    PROVIDER_GROQ: "海外 · Groq",
-    PROVIDER_MISTRAL: "海外 · Mistral",
-    PROVIDER_TOGETHER: "海外 · Together AI",
-    PROVIDER_DEEPSEEK: "海外 · DeepSeek 官方",
-    PROVIDER_XAI: "海外 · xAI Grok",
-    PROVIDER_FIREWORKS: "海外 · Fireworks AI",
-    PROVIDER_CEREBRAS: "海外 · Cerebras",
-    PROVIDER_OLLAMA: "本地 · Ollama（无需 Key）",
-    PROVIDER_LMSTUDIO: "本地 · LM Studio（无需 Key）",
-    PROVIDER_CUSTOM: "自定义 · OpenAI 兼容接口",
+    PROVIDER_POLLINATIONS: "China · Pollinations (free, no key needed)",
+    PROVIDER_SILICONFLOW: "China · SiliconFlow",
+    PROVIDER_VOLCENGINE: "China · Volcano Engine Ark (Doubao / Seedream)",
+    PROVIDER_DASHSCOPE: "China · Alibaba Cloud Model Studio DashScope (Qwen)",
+    PROVIDER_ZHIPU: "China · Zhipu GLM",
+    PROVIDER_MOONSHOT: "China · Moonshot AI Kimi",
+    PROVIDER_STEPFUN: "China · StepFun",
+    PROVIDER_MINIMAX: "China · MiniMax",
+    PROVIDER_HUNYUAN: "China · Tencent Hunyuan",
+    PROVIDER_SPARK: "China · iFlytek Spark",
+    PROVIDER_BAICHUAN: "China · Baichuan AI",
+    PROVIDER_OPENAI: "International · OpenAI",
+    PROVIDER_OPENROUTER: "International · OpenRouter (aggregator, includes Chinese models)",
+    PROVIDER_GEMINI: "International · Google Gemini (OpenAI-compatible)",
+    PROVIDER_GROQ: "International · Groq",
+    PROVIDER_MISTRAL: "International · Mistral",
+    PROVIDER_TOGETHER: "International · Together AI",
+    PROVIDER_DEEPSEEK: "International · DeepSeek (official)",
+    PROVIDER_XAI: "International · xAI Grok",
+    PROVIDER_FIREWORKS: "International · Fireworks AI",
+    PROVIDER_CEREBRAS: "International · Cerebras",
+    PROVIDER_OLLAMA: "Local · Ollama (no key needed)",
+    PROVIDER_LMSTUDIO: "Local · LM Studio (no key needed)",
+    PROVIDER_CUSTOM: "Custom · OpenAI-compatible endpoint",
 }
 
 DEFAULTS: dict[str, dict[str, str]] = {
@@ -398,31 +406,64 @@ def device_info(entry: ConfigEntry, config: dict[str, Any] | None = None) -> Dev
     )
 
 
-def provider_error_hint(status: int, body: str) -> str:
-    """Translate a failed provider response into a short Chinese hint."""
+# English text for every translated exception. The same keys live under
+# "exceptions" in strings.json and translations/*.json, where Home Assistant
+# localises them for the UI. This English copy is the exception message itself,
+# so logs and the STT ``last_error`` attribute stay readable.
+ERROR_MESSAGES: dict[str, str] = {
+    "no_chat_model": "This entry has no chat model configured. Choose one in the integration options.",
+    "empty_task_instructions": "The task instructions are empty. Enter what you want generated.",
+    "no_image_model": "This entry has no image model configured. Choose one in the integration options.",
+    "empty_image_prompt": "The image prompt is empty. Enter what you want drawn.",
+    "connection_failed": "Could not connect to the provider: {error}",
+    "request_timeout": "The request to the provider timed out. Please try again later.",
+    "no_image_returned": "The provider returned no image content. Please try again later.",
+    "invalid_image_data": "The image data returned by the provider could not be parsed.",
+    "no_transcript": "The provider returned no text. The audio may be empty or the language may not match.",
+    "provider_insufficient_balance": "The provider account balance or quota is insufficient. Top up and try again, or switch to another provider or key.",
+    "provider_invalid_key": "The API key is invalid or does not have access to this model. Re-authenticate or use a different key.",
+    "provider_rate_limited": "Too many requests, or the provider is rate limiting you. Please try again later.",
+    "provider_payload_too_large": "The prompt exceeds the provider's limit (HTTP 413). Expose fewer entities to the conversation agent, or use a provider or key with a larger context window.",
+    "provider_not_found": "The provider does not have this model, or the endpoint does not exist. Pick the model again from the dropdown.",
+    "provider_unavailable": "The provider is temporarily unavailable (HTTP {status}). Please try again later.",
+    "provider_error": "The provider returned an error (HTTP {status}).",
+    "provider_error_detail": "The provider returned an error (HTTP {status}): {detail}",
+}
+
+
+def ha_error(key: str, **placeholders: object) -> HomeAssistantError:
+    """Return a translatable HomeAssistantError for ``key``."""
+    values = {name: str(value) for name, value in placeholders.items()}
+    return HomeAssistantError(
+        ERROR_MESSAGES[key].format(**values),
+        translation_domain=DOMAIN,
+        translation_key=key,
+        translation_placeholders=values or None,
+    )
+
+
+def provider_error(status: int, body: str) -> HomeAssistantError:
+    """Turn a failed provider response into a short, translatable error."""
     lowered = (body or "").lower()
     if (
         status == 402
         or "30001" in (body or "")
         or "insufficient" in lowered
         or "balance" in lowered
-        or "欠费" in (body or "")
+        or "欠费" in (body or "")  # "in arrears", returned by Chinese providers
     ):
-        return "服务商账户余额或额度不足，请充值后重试，或先换用其他服务商/Key。"
+        return ha_error("provider_insufficient_balance")
     if status in (401, 403):
-        return "API Key 无效或没有该模型的权限，请重新认证或更换 Key。"
+        return ha_error("provider_invalid_key")
     if status == 429:
-        return "请求过于频繁或触发限流，请稍后再试。"
+        return ha_error("provider_rate_limited")
     if status == 413 or "payload_too_large" in lowered:
-        return (
-            "提示词超出服务商上限（HTTP 413）：请减少公开给对话代理的实体数量，"
-            "或改用上下文更大的服务商/Key。"
-        )
+        return ha_error("provider_payload_too_large")
     if status == 404:
-        return "该服务商没有这个模型或接口不存在，请在下拉里重新选择模型。"
+        return ha_error("provider_not_found")
     if status >= 500:
-        return f"服务商暂时不可用（HTTP {status}），请稍后重试。"
+        return ha_error("provider_unavailable", status=status)
     snippet = (body or "").strip().replace("\n", " ")[:300]
     if not snippet:
-        return f"服务商返回错误（HTTP {status}）。"
-    return f"服务商返回错误（HTTP {status}）：{snippet}"
+        return ha_error("provider_error", status=status)
+    return ha_error("provider_error_detail", status=status, detail=snippet)

@@ -12,6 +12,7 @@ import aiohttp
 from homeassistant.components import stt
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -22,8 +23,9 @@ from .const import (
     CONF_STT_MODEL,
     DEFAULT_TIMEOUT,
     device_info,
+    ha_error,
     normalize_base_url,
-    provider_error_hint,
+    provider_error,
     resolve_config,
 )
 
@@ -112,9 +114,10 @@ class HAAISpeechToTextEntity(stt.SpeechToTextEntity):
         """Return a list of supported channels."""
         return [stt.AudioChannels.CHANNEL_MONO, stt.AudioChannels.CHANNEL_STEREO]
 
-    def _record_error(self, message: str, status: int | None) -> None:
+    def _record_error(self, error: HomeAssistantError, status: int | None) -> None:
         """Log a readable reason and expose it on the entity."""
-        _LOGGER.error("语音转文字失败：%s", message)
+        message = str(error)
+        _LOGGER.error("Speech-to-text failed: %s", message)
         self._attr_extra_state_attributes = {
             "last_error": message,
             "last_error_status": status,
@@ -166,23 +169,23 @@ class HAAISpeechToTextEntity(stt.SpeechToTextEntity):
                     body = (await response.text())[:300]
                     self._entry.async_start_reauth(self.hass)
                     self._record_error(
-                        provider_error_hint(response.status, body), response.status
+                        provider_error(response.status, body), response.status
                     )
                     return stt.SpeechResult(None, stt.SpeechResultState.ERROR)
                 if response.status != 200:
                     body = (await response.text())[:300]
                     self._record_error(
-                        provider_error_hint(response.status, body), response.status
+                        provider_error(response.status, body), response.status
                     )
                     return stt.SpeechResult(None, stt.SpeechResultState.ERROR)
                 data = await response.json()
         except (aiohttp.ClientError, TimeoutError) as err:
-            self._record_error(f"连接服务商失败：{err}", None)
+            self._record_error(ha_error("connection_failed", error=err), None)
             return stt.SpeechResult(None, stt.SpeechResultState.ERROR)
 
         text = (data.get("text") or "").strip()
         if not text:
-            self._record_error("服务商没有返回文字，可能是音频为空或语言不匹配。", 200)
+            self._record_error(ha_error("no_transcript"), 200)
             return stt.SpeechResult(None, stt.SpeechResultState.ERROR)
 
         self._attr_extra_state_attributes = {}

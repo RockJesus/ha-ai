@@ -43,12 +43,14 @@
 
 | 平台 | 能做什么 | 请求 |
 |:--|:--|:--|
-| `ai_task` | 生成文本 / 结构化 JSON、读取图片附件、生成图像、决策评估 | `POST {base_url}/chat/completions`、`/images/generations`；Pollinations 走免 Key 接口 |
+| `ai_task` | 生成文本 / 结构化 JSON、读取图片附件、生成图像、决策评估，可按需带工具查实体 | `POST {base_url}/chat/completions`（含工具调用）、`/images/generations`；Pollinations 走免 Key 接口 |
 | `conversation` | 对话代理，可控制 Home Assistant 设备 | `chat/completions` + HA LLM API 工具调用，最多 10 轮 |
 | `stt` | 语音转文字 | `POST {base_url}/audio/transcriptions` |
 | `tts` | 文字转语音，输出 mp3 | `POST {base_url}/audio/speech` |
 
 对话代理会把 Home Assistant 已公开的实体变成工具函数；模型返回 `tool_calls` 后由 HA 执行，再把结果回传给模型。选项里勾选 `assist` 即具备设备控制能力，不勾选则只聊天。
+
+AI 任务也能用工具，但走的是选项里独立的「AI 任务可用工具」（`ai_task_llm_hass_api`，默认 `assist`，清空则该任务不带任何工具、纯文本生成）。工具越多提示越长、每次任务越慢；免费档模型和本地小模型建议只留 `assist`。AI 任务整体超时 10 分钟，生图仍为 3 分钟。
 
 ## 安装
 
